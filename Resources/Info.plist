@@ -30,5 +30,7 @@
 	<true/>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>ShotMark делает снимки выбранной области экрана.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Сохранять снимок в PNG на рабочем столе при нажатии ⌘S или кнопки сохранения.</string>
 </dict>
 </plist>

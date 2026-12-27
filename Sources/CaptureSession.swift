@@ -209,38 +209,57 @@ final class CaptureSession: NSObject, NSSharingServicePickerDelegate {
         Toast.show("Скопировано в буфер обмена", around: screenRect)
     }
 
-    func save(_ rep: NSBitmapImageRep) {
-        close()
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png, .jpeg]
-        panel.canCreateDirectories = true
-        panel.isExtensionHidden = false
-        panel.nameFieldStringValue = CaptureSession.defaultFileName()
-        if panel.directoryURL == nil {
-            panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
-        }
-        NSApp.activate()
-        let response = panel.runModal()
-        if response == .OK, let url = panel.url {
-            let isJPEG = ["jpg", "jpeg"].contains(url.pathExtension.lowercased())
-            let data = isJPEG
-                ? rep.representation(using: .jpeg, properties: [.compressionFactor: 0.9])
-                : rep.representation(using: .png, properties: [:])
-            do {
-                try data?.write(to: url)
-            } catch {
-                let alert = NSAlert(error: error)
-                alert.runModal()
+    // Keep the session alive behind the system panel until the file is actually written.
+    private func saveImage(_ write: () throws -> Bool) -> Bool {
+        let active = windows.first { $0.isKeyWindow }
+        windows.forEach { $0.orderOut(nil) }
+        do {
+            if try write() {
+                close()
+                restoreFocus()
+                return true
             }
+        } catch {
+            NSApp.activate()
+            NSAlert(error: error).runModal()
         }
-        restoreFocus()
+        windows.forEach { $0.orderFrontRegardless() }
+        active?.makeKeyAndOrderFront(nil)
+        return false
+    }
+
+    func saveToDesktop(_ rep: NSBitmapImageRep, screenRect: CGRect) {
+        let saved = saveImage {
+            let desktop = try FileManager.default.url(for: .desktopDirectory, in: .userDomainMask,
+                                                      appropriateFor: nil, create: false)
+            _ = try ScreenshotFile.savePNG(rep, in: desktop)
+            return true
+        }
+        if saved { Toast.show("PNG сохранён на рабочем столе", around: screenRect) }
+    }
+
+    func saveAs(_ rep: NSBitmapImageRep) {
+        _ = saveImage {
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.png, .jpeg]
+            panel.canCreateDirectories = true
+            panel.isExtensionHidden = false
+            panel.nameFieldStringValue = ScreenshotFile.filename()
+            if panel.directoryURL == nil {
+                panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+            }
+            NSApp.activate()
+            guard panel.runModal() == .OK, let url = panel.url else { return false }
+            try ScreenshotFile.write(rep, to: url)
+            return true
+        }
     }
 
     /// Shows the system share picker under `anchor`; the overlay stays up until a service is chosen.
     func share(_ rep: NSBitmapImageRep, from anchor: NSView) {
         // A file with a readable name, not a bare image: messengers and Mail keep the name and the PNG as is.
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ShotMark", isDirectory: true)
-        let url = dir.appendingPathComponent(CaptureSession.defaultFileName())
+        let url = dir.appendingPathComponent(ScreenshotFile.filename())
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try rep.representation(using: .png, properties: [:])?.write(to: url)
@@ -265,12 +284,6 @@ final class CaptureSession: NSObject, NSSharingServicePickerDelegate {
         }
         // The service brings up its own window (AirDrop, Messages, Mail…); it must not end up under the overlay.
         close()
-    }
-
-    private static func defaultFileName() -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd 'в' HH.mm.ss"
-        return "Снимок экрана \(formatter.string(from: Date())).png"
     }
 
     private func close() {
