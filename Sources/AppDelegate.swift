@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
+        let manualOpen = CaptureLaunch.isManual(NSAppleEventManager.shared().currentAppleEvent,
+            isDefault: notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true)
         if let i = args.firstIndex(of: "--render-test"), i + 1 < args.count {
             runRenderTest(path: args[i + 1])
             return
@@ -34,11 +36,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if args.contains("--demo") {
             CaptureSession.start(capture: { ScreenCapturer.demoShots() }, onError: showPermissionHelp)
-        } else if CGPreflightScreenCaptureAccess() {
-            ScreenCapturer.warmUp()
-        } else {
-            CGRequestScreenCaptureAccess()
+        } else if CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() {
+            if manualOpen {
+                menuScreenshot()
+            } else {
+                ScreenCapturer.warmUp()
+            }
         }
+    }
+
+    // Finder and launchers reopen the existing menu-bar process.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard statusItem != nil, sender.modalWindow == nil, CaptureSession.current == nil else { return false }
+        menuScreenshot()
+        return false
     }
 
     // MARK: - Menu bar
