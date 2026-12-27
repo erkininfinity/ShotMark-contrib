@@ -1,8 +1,20 @@
 import AppKit
+import Carbon
 import UniformTypeIdentifiers
 
 /// Borderless full-screen panel above everything, including the menu bar and full-screen apps.
 final class OverlayWindow: NSPanel {
+    weak var session: CaptureSession?
+
+    // Handle Esc before a text view, the palette or a drawing tool consumes it.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == kVK_Escape, NSApp.modalWindow == nil, let session {
+            session.cancel()
+            return
+        }
+        super.sendEvent(event)
+    }
+
     init(screen: NSScreen) {
         super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         setFrame(screen.frame, display: false)
@@ -29,10 +41,22 @@ final class CaptureSession: NSObject, NSSharingServicePickerDelegate {
 
     private var windows: [OverlayWindow] = []
     private var canvases: [CanvasView] = []
-    private let previousApp: NSRunningApplication?
+    private var previousApp: NSRunningApplication?
+    private var captureTask: Task<Void, Never>?
+    private let escape = HotKey(id: 0)
     private var sharePicker: NSSharingServicePicker?
     private var uploadTask: URLSessionDataTask?
     private var processing = false
+
+    // The launcher may still have keyboard focus before the panels become key.
+    // Only reserve Esc for the lifetime of a capture, never inside a system dialog.
+    private func listenForEscape() {
+        guard Self.current === self else { return }
+        escape.register(keyCode: UInt32(kVK_Escape), modifiers: 0) { [weak self] in
+            guard NSApp.modalWindow == nil, self?.sharePicker == nil else { return }
+            self?.cancel()
+        }
+    }
 
     private func setProcessing(_ message: String?) {
         processing = message != nil
@@ -41,8 +65,12 @@ final class CaptureSession: NSObject, NSSharingServicePickerDelegate {
 
     /// Modal dialogs must appear above the capture overlays.
     private func present(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        escape.unregister()
         windows.forEach { $0.level = .statusBar }
-        defer { windows.forEach { $0.level = .screenSaver } }
+        defer {
+            windows.forEach { $0.level = .screenSaver }
+            listenForEscape()
+        }
         NSApp.activate()
         alert.window.level = .popUpMenu
         return alert.runModal()
@@ -126,17 +154,39 @@ final class CaptureSession: NSObject, NSSharingServicePickerDelegate {
         }
     }
 
-    static func start(shots: [Shot], previousApp: NSRunningApplication?) {
-        let session = CaptureSession(shots: shots, previousApp: previousApp)
+    @MainActor
+    static func start(waitForMenu: Bool = false, capture: @escaping @MainActor () async throws -> [Shot],
+                      onError: @escaping (Error) -> Void) {
+        guard current == nil, NSApp.modalWindow == nil else { return }
+        let session = CaptureSession()
         current = session
-        session.show()
+        session.listenForEscape()
+        session.captureTask = Task { @MainActor [weak session] in
+            guard let session else { return }
+            do {
+                if waitForMenu { try await Task.sleep(nanoseconds: 200_000_000) }
+                try Task.checkCancellation()
+                guard NSApp.modalWindow == nil else { session.close(); return }
+                session.previousApp = NSWorkspace.shared.frontmostApplication
+                let shots = try await capture()
+                // ScreenCaptureKit can complete even after the user cancelled.
+                try Task.checkCancellation()
+                guard !shots.isEmpty else { throw CaptureError.noDisplays }
+                session.captureTask = nil
+                session.prepareWindows(shots: shots)
+                session.show()
+            } catch {
+                guard current === session else { return }
+                session.close()
+                onError(error)
+            }
+        }
     }
 
-    private init(shots: [Shot], previousApp: NSRunningApplication?) {
-        self.previousApp = previousApp
-        super.init()
+    private func prepareWindows(shots: [Shot]) {
         for shot in shots {
             let window = OverlayWindow(screen: shot.screen)
+            window.session = self
             let size = shot.screen.frame.size
             let container = NSView(frame: NSRect(origin: .zero, size: size))
             container.wantsLayer = true
@@ -181,8 +231,10 @@ final class CaptureSession: NSObject, NSSharingServicePickerDelegate {
     }
 
     func cancel() {
+        guard Self.current === self else { return }
+        let wasVisible = !windows.isEmpty
         close()
-        restoreFocus()
+        if wasVisible { restoreFocus() }
     }
 
     /// Hands focus back to the app that was active before the hotkey.
@@ -245,10 +297,11 @@ final class CaptureSession: NSObject, NSSharingServicePickerDelegate {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try rep.representation(using: .png, properties: [:])?.write(to: url)
         } catch {
-            NSAlert(error: error).runModal()
+            _ = present(NSAlert(error: error))
             return
         }
         // The picker is a menu/popover: it would open under a screen-saver-level window.
+        escape.unregister()
         for window in windows { window.level = .statusBar }
         let picker = NSSharingServicePicker(items: [url])
         picker.delegate = self
@@ -257,10 +310,12 @@ final class CaptureSession: NSObject, NSSharingServicePickerDelegate {
     }
 
     func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker, didChoose service: NSSharingService?) {
+        guard Self.current === self else { return }
         sharePicker = nil
         if service == nil {
             // Dismissed: back to editing.
             for window in windows { window.level = .screenSaver }
+            listenForEscape()
             return
         }
         // The service brings up its own window (AirDrop, Messages, Mail…); it must not end up under the overlay.
@@ -274,6 +329,11 @@ final class CaptureSession: NSObject, NSSharingServicePickerDelegate {
     }
 
     private func close() {
+        guard Self.current === self else { return }
+        CaptureSession.current = nil
+        escape.unregister()
+        captureTask?.cancel()
+        captureTask = nil
         uploadTask?.cancel()
         uploadTask = nil
         for window in windows {
@@ -282,7 +342,6 @@ final class CaptureSession: NSObject, NSSharingServicePickerDelegate {
         }
         windows.removeAll()
         canvases.removeAll()
-        CaptureSession.current = nil
     }
 }
 
