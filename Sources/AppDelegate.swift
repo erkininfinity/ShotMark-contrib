@@ -130,7 +130,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert("ShotMark — клавиши", """
         ⇧⌘9 — сделать скриншот
         ⌘C или Enter — скопировать в буфер обмена
-        ⌘S — сохранить в файл
+        ⌘S — сохранить PNG на рабочий стол
+        ⇧⌘S — выбрать папку и формат PNG или JPEG
         ⇧⌘C — загрузить PNG на Catbox и скопировать ссылку
         ⇧⌘T — распознать текст локально и скопировать
         ⌘Z — отменить последнее действие

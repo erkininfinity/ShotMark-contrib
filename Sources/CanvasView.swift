@@ -121,7 +121,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         shareButton = ToolbarButton(symbol: "square.and.arrow.up", tooltip: "Поделиться") { [weak self] in self?.share() }
         actionsBar = ToolbarView(items: [
             ToolbarButton(symbol: "doc.on.doc", tooltip: "Копировать (⌘C)") { [weak self] in self?.copyToClipboard() },
-            ToolbarButton(symbol: "square.and.arrow.down", tooltip: "Сохранить (⌘S)") { [weak self] in self?.saveToFile() },
+            ToolbarButton(symbol: "square.and.arrow.down", tooltip: "Сохранить PNG на рабочем столе (⌘S)") { [weak self] in self?.saveToFile() },
             shareButton,
             ToolbarButton(symbol: "link", tooltip: "Загрузить на Catbox и скопировать ссылку (⇧⌘C)") { [weak self] in self?.shareLink() },
             ToolbarButton(symbol: "text.viewfinder", tooltip: "Распознать и скопировать текст (⇧⌘T)") { [weak self] in self?.recognizeText() },
@@ -625,6 +625,10 @@ final class CanvasView: NSView, NSTextViewDelegate {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
         if isProcessing { return flags.contains(.command) }
+        if flags == [.command, .shift], event.keyCode == 1 {
+            saveToFile(chooseLocation: true)
+            return true
+        }
         if flags == [.command, .shift], event.keyCode == 8 {
             shareLink()
             return true
@@ -706,10 +710,17 @@ final class CanvasView: NSView, NSTextViewDelegate {
         session?.copy(rep, screenRect: screenRect)
     }
 
-    private func saveToFile() {
+    private func saveToFile(chooseLocation: Bool = false) {
+        guard !isProcessing else { return }
         commitText()
-        guard let rep = render(selection ?? bounds) else { return }
-        session?.save(rep)
+        let region = selection ?? bounds
+        guard let rep = render(region) else { return }
+        if chooseLocation {
+            session?.saveAs(rep)
+        } else {
+            let screenRect = window.map { $0.convertToScreen(convert(region, to: nil)) } ?? region
+            session?.saveToDesktop(rep, screenRect: screenRect)
+        }
     }
 
     private func share() {
