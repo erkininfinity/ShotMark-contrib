@@ -9,7 +9,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var activeShortcut: CaptureShortcut?
     private var captureItem: NSMenuItem!
     private let shortcutMenu = NSMenu(title: "Горячая клавиша")
-    private var capturing = false
     private var loginItem: NSMenuItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -34,9 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         if args.contains("--demo") {
-            DispatchQueue.main.async {
-                CaptureSession.start(shots: ScreenCapturer.demoShots(), previousApp: NSWorkspace.shared.frontmostApplication)
-            }
+            CaptureSession.start(capture: { ScreenCapturer.demoShots() }, onError: showPermissionHelp)
         } else if CGPreflightScreenCaptureAccess() {
             ScreenCapturer.warmUp()
         } else {
@@ -135,10 +132,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func menuScreenshot() {
-        // Let the menu close before freezing the screen.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-            self?.takeScreenshot()
-        }
+        // Let the launcher or status menu disappear before capturing the screen.
+        takeScreenshot(waitForMenu: true)
     }
 
     @objc private func toggleLoginItem() {
@@ -169,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ⇧⌘C — загрузить PNG на Catbox и скопировать ссылку
         ⇧⌘T — распознать текст локально и скопировать
         ⌘Z — отменить последнее действие
-        Esc — закрыть
+        Esc — отменить весь снимок, в том числе при вводе текста
 
         Инструменты: A — стрелка, R — прямоугольник, E — круг, \
         L — линия, P — карандаш, M — маркер, T — текст.
@@ -181,19 +176,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Capture
 
-    private func takeScreenshot() {
-        guard NSApp.modalWindow == nil, CaptureSession.current == nil, !capturing else { return }
-        capturing = true
-        let previousApp = NSWorkspace.shared.frontmostApplication
-        Task { @MainActor in
-            defer { self.capturing = false }
-            do {
-                let shots = try await ScreenCapturer.captureAll()
-                CaptureSession.start(shots: shots, previousApp: previousApp)
-            } catch {
-                self.showPermissionHelp(error)
-            }
-        }
+    private func takeScreenshot(waitForMenu: Bool = false) {
+        CaptureSession.start(waitForMenu: waitForMenu, capture: ScreenCapturer.captureAll, onError: showPermissionHelp)
     }
 
     private func showPermissionHelp(_ error: Error) {

@@ -27,10 +27,10 @@ final class HotKey {
     }
 
     func unregister() {
-        if let ref {
-            UnregisterEventHotKey(ref)
-        }
-        ref = nil
+        // A cancelled session may deinitialize after the next one has reused its ID.
+        guard let ref else { return }
+        UnregisterEventHotKey(ref)
+        self.ref = nil
         HotKey.handlers[id] = nil
     }
 
@@ -49,10 +49,10 @@ final class HotKey {
                 nil,
                 &hotKeyID
             )
-            if status == noErr {
-                let id = hotKeyID.id
-                DispatchQueue.main.async { HotKey.handlers[id]?() }
-            }
+            guard status == noErr, hotKeyID.signature == 0x5348_4D4B,
+                  let handler = HotKey.handlers[hotKeyID.id] else { return OSStatus(eventNotHandledErr) }
+            // Bind this event to the request that received it, even across a quick restart.
+            DispatchQueue.main.async { handler() }
             return noErr
         }, 1, &spec, nil, nil)
     }

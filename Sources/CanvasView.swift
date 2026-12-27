@@ -597,7 +597,10 @@ final class CanvasView: NSView, NSTextViewDelegate {
                 commitText()
             }
             return true
-        case #selector(NSResponder.cancelOperation(_:)), #selector(NSResponder.complete(_:)):
+        case #selector(NSResponder.cancelOperation(_:)):
+            session?.cancel()
+            return true
+        case #selector(NSResponder.complete(_:)):
             cancelText()
             return true
         default:
@@ -678,19 +681,9 @@ final class CanvasView: NSView, NSTextViewDelegate {
     }
 
     override func keyDown(with event: NSEvent) {
-        if isProcessing {
-            if event.keyCode == 53 { session?.cancel() }
-            return
-        }
+        guard !isProcessing else { return }
         let flags = event.modifierFlags.intersection([.command, .option, .control])
         switch event.keyCode {
-        case 53: // Esc
-            if let palette {
-                palette.removeFromSuperview()
-                self.palette = nil
-            } else {
-                session?.cancel()
-            }
         case 36, 76: // Return / Enter
             copyToClipboard()
         case 123, 124, 125, 126: // arrows nudge the selection

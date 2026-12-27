@@ -40,6 +40,7 @@ enum ScreenCapturer {
         do {
             return try await capture(using: try await content(refresh: false))
         } catch {
+            try Task.checkCancellation()
             // Display list may be stale (monitor plugged in, resolution changed) — retry once with a fresh one.
             return try await capture(using: try await content(refresh: true))
         }
@@ -57,6 +58,7 @@ enum ScreenCapturer {
     private static func capture(using content: SCShareableContent) async throws -> [Shot] {
         var shots: [Shot] = []
         for screen in NSScreen.screens {
+            try Task.checkCancellation()
             guard let id = screen.displayID,
                   let display = content.displays.first(where: { $0.displayID == id }) else {
                 throw CaptureError.noDisplays
