@@ -495,16 +495,18 @@ final class CanvasView: NSView, NSTextViewDelegate {
                 showToolbars(false)
             }
         case .drawing:
-            if let current, current.isMeaningful {
-                annotations.append(current)
-            }
-            current = nil
+            finishDrawing()
         case .none:
             break
         }
         drag = .none
         updateCursor(at: convert(event.locationInWindow, from: nil))
         needsDisplay = true
+    }
+
+    private func finishDrawing() {
+        if let current, current.isMeaningful { annotations.append(current) }
+        current = nil
     }
 
     override func flagsChanged(with event: NSEvent) {
@@ -622,6 +624,23 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     // MARK: - Keyboard
 
+    override func selectAll(_ sender: Any?) {
+        guard !isProcessing else { return }
+        if let textView {
+            textView.selectAll(sender)
+            return
+        }
+
+        // End any drag so the next mouse event cannot shrink the selection again.
+        finishDrawing()
+        drag = .none
+        session?.canvasWillStartSelection(self)
+        selection = bounds
+        showToolbars(true)
+        if let window { updateCursor(at: convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
+        needsDisplay = true
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
         if isProcessing { return flags.contains(.command) }
@@ -636,6 +655,9 @@ final class CanvasView: NSView, NSTextViewDelegate {
         guard flags == .command else { return super.performKeyEquivalent(with: event) }
         // Key codes, not characters, so it works on the Russian layout.
         switch event.keyCode {
+        case 0: // A
+            selectAll(nil)
+            return true
         case 8: // C
             copyToClipboard()
             return true

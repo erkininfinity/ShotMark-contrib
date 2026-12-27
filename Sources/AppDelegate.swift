@@ -129,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showHelp() {
         alert("ShotMark — клавиши", """
         ⇧⌘9 — сделать скриншот
+        ⌘A — выделить весь активный экран, при вводе подписи — весь текст
         ⌘C или Enter — скопировать в буфер обмена
         ⌘S — сохранить в файл
         ⇧⌘C — загрузить PNG на Catbox и скопировать ссылку
