@@ -20,9 +20,10 @@ final class HotKey {
     func register(keyCode: UInt32, modifiers: UInt32, handler: @escaping () -> Void) -> OSStatus {
         unregister()
         HotKey.installHandlerIfNeeded()
-        HotKey.handlers[id] = handler
         let hotKeyID = EventHotKeyID(signature: OSType(0x5348_4D4B), id: id) // 'SHMK'
-        return RegisterEventHotKey(keyCode, modifiers, hotKeyID, GetApplicationEventTarget(), 0, &ref)
+        let status = RegisterEventHotKey(keyCode, modifiers, hotKeyID, GetApplicationEventTarget(), 0, &ref)
+        if status == noErr { HotKey.handlers[id] = handler }
+        return status
     }
 
     func unregister() {

@@ -5,7 +5,10 @@ import ServiceManagement
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
-    private let hotKey = HotKey(id: 1)
+    private var hotKey: HotKey?
+    private var activeShortcut: CaptureShortcut?
+    private var captureItem: NSMenuItem!
+    private let shortcutMenu = NSMenu(title: "Горячая клавиша")
     private var capturing = false
     private var loginItem: NSMenuItem!
 
@@ -23,13 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installMainMenu()
         setupStatusItem()
 
-        let status = hotKey.register(keyCode: UInt32(kVK_ANSI_9), modifiers: UInt32(cmdKey | shiftKey)) { [weak self] in
-            self?.takeScreenshot()
-        }
-        if status != noErr {
-            alert("Не удалось занять сочетание ⇧⌘9",
-                  "Возможно, оно уже используется другим приложением (например, Lightshot). Закройте его и перезапустите ShotMark.")
-        }
+        setShortcut(CaptureShortcut.load())
 
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil,
                                                queue: .main) { _ in
@@ -57,10 +54,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let menu = NSMenu()
         menu.delegate = self
-        let shot = NSMenuItem(title: "Сделать скриншот", action: #selector(menuScreenshot), keyEquivalent: "9")
-        shot.keyEquivalentModifierMask = [.command, .shift]
-        shot.target = self
-        menu.addItem(shot)
+        captureItem = NSMenuItem(title: "Сделать скриншот", action: #selector(menuScreenshot), keyEquivalent: "")
+        captureItem.target = self
+        menu.addItem(captureItem)
+        for shortcut in CaptureShortcut.allCases {
+            let item = NSMenuItem(title: shortcut.title, action: #selector(selectShortcut(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = shortcut.rawValue
+            shortcutMenu.addItem(item)
+        }
+        menu.addItem(withTitle: shortcutMenu.title, action: nil, keyEquivalent: "").submenu = shortcutMenu
         menu.addItem(.separator())
 
         loginItem = NSMenuItem(title: "Запускать при входе в систему", action: #selector(toggleLoginItem), keyEquivalent: "")
@@ -81,6 +84,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    }
+
+    @objc private func selectShortcut(_ item: NSMenuItem) {
+        guard let value = item.representedObject as? String,
+              let shortcut = CaptureShortcut(rawValue: value) else { return }
+        setShortcut(shortcut)
+    }
+
+    private func setShortcut(_ shortcut: CaptureShortcut) {
+        guard shortcut != activeShortcut,
+              let index = CaptureShortcut.allCases.firstIndex(of: shortcut) else { return }
+        // Keep the working registration until the new key is available.
+        let candidate = HotKey(id: UInt32(index + 1))
+        let status = candidate.register(keyCode: shortcut.code, modifiers: shortcut.modifiers) { [weak self] in
+            self?.takeScreenshot()
+        }
+        guard status == noErr else {
+            let tip = activeShortcut.map { "Продолжает работать \($0.title)." }
+                ?? "Выберите другое сочетание в меню ShotMark → «Горячая клавиша»."
+            alert("Не удалось назначить \(shortcut.title)", "Возможно, сочетание уже занято. \(tip)")
+            return
+        }
+        hotKey?.unregister()
+        hotKey = candidate
+        activeShortcut = shortcut
+        UserDefaults.standard.set(shortcut.rawValue, forKey: CaptureShortcut.preference)
+        captureItem.title = "Сделать скриншот    \(shortcut.title)"
+        for item in shortcutMenu.items {
+            item.state = (item.representedObject as? String) == shortcut.rawValue ? .on : .off
+        }
     }
 
     /// Hidden Edit menu, so ⌘V / ⌘A / ⌘Z work while typing text on a screenshot.
@@ -128,7 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func showHelp() {
         alert("ShotMark — клавиши", """
-        ⇧⌘9 — сделать скриншот
+        \(activeShortcut?.title ?? "Меню ShotMark") — сделать скриншот
         ⌘C или Enter — скопировать в буфер обмена
         ⌘S — сохранить в файл
         ⇧⌘C — загрузить PNG на Catbox и скопировать ссылку
@@ -147,7 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - Capture
 
     private func takeScreenshot() {
-        guard CaptureSession.current == nil, !capturing else { return }
+        guard NSApp.modalWindow == nil, CaptureSession.current == nil, !capturing else { return }
         capturing = true
         let previousApp = NSWorkspace.shared.frontmostApplication
         Task { @MainActor in
