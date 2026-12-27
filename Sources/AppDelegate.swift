@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
+        let manualOpen = CaptureLaunch.isManual(NSAppleEventManager.shared().currentAppleEvent,
+            isDefault: notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true)
         if let i = args.firstIndex(of: "--render-test"), i + 1 < args.count {
             runRenderTest(path: args[i + 1])
             return
@@ -40,11 +42,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async {
                 CaptureSession.start(shots: ScreenCapturer.demoShots(), previousApp: NSWorkspace.shared.frontmostApplication)
             }
-        } else if CGPreflightScreenCaptureAccess() {
-            ScreenCapturer.warmUp()
-        } else {
-            CGRequestScreenCaptureAccess()
+        } else if CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() {
+            if manualOpen {
+                menuScreenshot()
+            } else {
+                ScreenCapturer.warmUp()
+            }
         }
+    }
+
+    // Finder and launchers reopen the existing menu-bar process.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard statusItem != nil, sender.modalWindow == nil, CaptureSession.current == nil else { return false }
+        menuScreenshot()
+        return false
     }
 
     // MARK: - Menu bar
@@ -102,10 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func menuScreenshot() {
-        // Let the menu close before freezing the screen.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-            self?.takeScreenshot()
-        }
+        takeScreenshot(waitForMenu: true)
     }
 
     @objc private func toggleLoginItem() {
@@ -146,13 +154,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Capture
 
-    private func takeScreenshot() {
-        guard CaptureSession.current == nil, !capturing else { return }
+    private func takeScreenshot(waitForMenu: Bool = false) {
+        guard NSApp.modalWindow == nil, CaptureSession.current == nil, !capturing else { return }
         capturing = true
-        let previousApp = NSWorkspace.shared.frontmostApplication
         Task { @MainActor in
             defer { self.capturing = false }
             do {
+                // Let the launcher or status menu disappear before capturing the screen.
+                if waitForMenu { try await Task.sleep(nanoseconds: 200_000_000) }
+                guard NSApp.modalWindow == nil, CaptureSession.current == nil else { return }
+                let previousApp = NSWorkspace.shared.frontmostApplication
                 let shots = try await ScreenCapturer.captureAll()
                 CaptureSession.start(shots: shots, previousApp: previousApp)
             } catch {
